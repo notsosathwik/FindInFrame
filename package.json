@@ -1,0 +1,9 @@
+{
+  "name": "findinframe",
+  "version": "0.1.0",
+  "description": "Find where a person appears in a video, entirely in your browser.",
+  "type": "module",
+  "scripts": { "test": "node tests/ranges.test.js && node tests/parity.test.js" },
+  "devDependencies": { "jpeg-js": "^0.4.4", "onnxruntime-node": "^1.20.0" },
+  "license": "MIT"
+}

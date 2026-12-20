@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import * as R from '../src/lib/ranges.js';
+assert.equal(R.parseTime('01:02:03'), 3723);
+assert.equal(R.parseTime('2:30'), 150);
+assert.equal(R.parseTime('90'), 90);
+assert.ok(Number.isNaN(R.parseTime('abc')));
+assert.equal(R.fmtTime(3723), '01:02:03');
+let p = R.parseRanges('00:10:00-00:20:00\n00:15:00 to 00:25:00\nbad', 3600);
+assert.deepEqual(p.ranges, [[600, 1500]]);
+assert.equal(p.errors.length, 1);
+assert.deepEqual(R.subtract([[0, 100]], [[20, 30], [90, 120]]), [[0, 20], [30, 90]]);
+assert.deepEqual(R.aroundTimestamps([100, 110, 500], 30, 520), [[70, 140], [470, 520]]);
+assert.deepEqual(R.sampleTimes([[0, 2]], 2), [0, 0.5, 1, 1.5]);
+assert.equal(R.totalSeconds([[0, 20], [30, 90]]), 80);
+assert.deepEqual(R.parseTimestamps('00:01:00, 120\nzz').times, [60, 120]);
+console.log('ranges tests PASS');

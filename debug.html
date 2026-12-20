@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FindInFrame diagnostic</title>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.all.min.js"></script>
+<body style="font:14px monospace;padding:20px">
+<h3>FindInFrame diagnostic</h3>
+<p>Choose one photo with a face, then wait. When it says DONE (or FAILED), select everything below, copy it and send it.</p>
+<input type="file" id="f" accept="image/*">
+<pre id="log" style="white-space:pre-wrap"></pre>
+<script type="module">
+import { detectFaces } from './src/lib/scrfd.js';
+import { embedFace } from './src/lib/embed.js';
+const L = (m) => { document.getElementById('log').textContent += m + '\n'; console.log(m); };
+window.onerror = (m) => L('ERROR: ' + m);
+addEventListener('unhandledrejection', (e) => L('REJECTION: ' + (e.reason && e.reason.message || e.reason)));
+L('browser: ' + navigator.userAgent);
+L('webgpu: ' + !!navigator.gpu + ' | crossOriginIsolated: ' + crossOriginIsolated);
+L('ort loaded: ' + (typeof ort !== 'undefined' ? ort.version || 'yes' : 'NO (script blocked?)'));
+ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+ort.env.wasm.numThreads = 1;
+const t0 = performance.now();
+const T = () => ((performance.now() - t0) / 1000).toFixed(1) + 's';
+const get = async (u) => new Uint8Array(await (await fetch(u)).arrayBuffer());
+document.getElementById('f').onchange = async (e) => {
+  try {
+    const file = e.target.files[0];
+    L(`[${T()}] photo: ${file.name}, ${file.size} bytes`);
+    const bmp = await createImageBitmap(file);
+    L(`[${T()}] decoded ${bmp.width}x${bmp.height}`);
+    const k = Math.min(1, 1280 / bmp.width);
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    const x = c.getContext('2d'); x.drawImage(bmp, 0, 0, c.width, c.height);
+    const d = x.getImageData(0, 0, c.width, c.height);
+    const img = { data: d.data, width: c.width, height: c.height };
+    L(`[${T()}] frame ready ${c.width}x${c.height}`);
+    const detB = await get('models/det_10g.onnx');
+    L(`[${T()}] detector file: ${detB.length} bytes (should be 16923827)`);
+    const parts = [];
+    for (let i = 0; i < 4; i++) parts.push(await get('models/w600k_r50.onnx.part' + i));
+    const recB = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0; for (const p of parts) { recB.set(p, o); o += p.length; }
+    L(`[${T()}] recognizer file: ${recB.length} bytes (should be 174383860)`);
+    for (const ep of ['wasm', ...(navigator.gpu ? ['webgpu'] : [])]) {
+      try {
+        L(`--- backend: ${ep}`);
+        const det = await ort.InferenceSession.create(detB, { executionProviders: [ep] });
+        L(`[${T()}] detector session created`);
+        const rec = await ort.InferenceSession.create(recB, { executionProviders: [ep] });
+        L(`[${T()}] recognizer session created`);
+        const faces = await detectFaces(ort, det, img, { thresh: 0.5 });
+        L(`[${T()}] detection finished: ${faces.length} face(s)`);
+        if (faces[0]) { const em = await embedFace(ort, rec, img, faces[0].kps); L(`[${T()}] embedding finished (${em.length} numbers)`); }
+      } catch (err) { L(`FAILED on ${ep}: ${err && err.message || err}`); }
+    }
+    L('DONE');
+  } catch (err) { L('FAILED: ' + (err && err.message || err)); }
+};
+</script>

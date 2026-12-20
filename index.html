@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FindInFrame – find a person in a video, privately in your browser</title>
+<meta name="description" content="Give FindInFrame a few reference photos or clips of a person and a video to search. It returns ranked timestamps to review. Everything runs on your device.">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.all.min.js"></script>
+</head>
+<body>
+<header class="wrap top">
+  <div class="brand">FindInFrame</div>
+  <nav class="steps" aria-label="Steps">
+    <button class="step" data-go="ref">1 Reference</button>
+    <button class="step" data-go="video">2 Video</button>
+    <button class="step" data-go="scan">3 Scan</button>
+    <button class="step" data-go="results">4 Results</button>
+  </nav>
+  <div class="privacy">Runs on this device. Nothing is uploaded.</div>
+</header>
+
+<main class="wrap">
+<section id="welcome" class="panel card">
+  <h1>Find where a person appears in a video</h1>
+  <p class="sub">Add a few photos or short clips of the person, choose a video, and get a ranked list of timestamps to review. Your files never leave this device.</p>
+  <ol class="how"><li>Add reference photos or clips</li><li>Pick the video and what to scan (whole video, time ranges, or around timestamps)</li><li>Review ranked candidates and export them</li></ol>
+  <div class="note"><b>Use responsibly.</b> Only search for yourself or for people who know and are fine with it. Do not use this for surveillance or to identify strangers, and follow the laws where you live. Results are candidates to review by eye, not proof of identity.</div>
+  <p class="hint" id="devinfo"></p>
+  <label class="check"><input type="checkbox" id="agree"> I understand and will use this responsibly.</label>
+  <div class="actions"><button class="btn" id="start" disabled>Get started</button></div>
+  <p class="hint">The face models are research models released for non-commercial use. See <a href="docs/MODELS.md">docs/MODELS.md</a>.</p>
+</section>
+
+<section id="ref" class="panel card" hidden>
+  <h2>1 · Reference</h2>
+  <p class="sub">Add clear photos or short clips (a selfie video works well) of the person. Use varied angles and lighting. Faces that don't look like the rest are flagged and left out. Click any face to include or exclude it.</p>
+  <div class="model-status" id="modelStatus">Models not loaded yet.</div>
+  <label class="btn2 filebtn">Add photos or videos<input type="file" id="refFiles" accept="image/*,video/*" multiple hidden></label>
+  <p class="hint" id="refStatus"></p>
+  <div class="stats" id="refStats"></div>
+  <div class="faces" id="refGrid"></div>
+  <div class="actions"><button class="btn" id="refNext" disabled>Continue</button></div>
+</section>
+
+<section id="video" class="panel" hidden>
+  <div class="grid2">
+    <div class="card">
+      <h2>2 · Video to search</h2>
+      <label class="btn2 filebtn">Choose a video file<input type="file" id="vidFile" accept="video/*" hidden></label>
+      <video id="pv" controls muted preload="metadata" class="player"></video>
+      <div class="meta" id="vidMeta">No video selected.</div>
+      <h3>What to scan</h3>
+      <div class="tabs" role="radiogroup" aria-label="Scan mode">
+        <label><input type="radio" name="mode" value="full" checked> Full video</label>
+        <label><input type="radio" name="mode" value="ranges"> Time ranges</label>
+        <label><input type="radio" name="mode" value="around"> Around timestamps</label>
+      </div>
+      <div id="m-ranges" hidden>
+        <label class="l" for="rangesTxt">Ranges, one per line (HH:MM:SS-HH:MM:SS)</label>
+        <textarea id="rangesTxt" rows="3" placeholder="00:10:00-00:20:00&#10;01:05:00-01:10:00"></textarea>
+      </div>
+      <div id="m-around" hidden>
+        <label class="l" for="aroundTxt">Timestamps, one per line or comma separated</label>
+        <textarea id="aroundTxt" rows="3" placeholder="00:14:32&#10;01:12:08"></textarea>
+        <label class="l" for="aroundWin">Scan ± this many seconds around each</label>
+        <input type="number" id="aroundWin" min="1" max="600" value="30">
+      </div>
+      <label class="l" for="excludeTxt">Skip these ranges (optional, same format)</label>
+      <textarea id="excludeTxt" rows="2" placeholder="00:00:00-00:02:00"></textarea>
+      <p class="err" id="rangeErr" role="alert"></p>
+    </div>
+    <div class="card">
+      <h2>Settings</h2>
+      <div class="presets" role="group" aria-label="Presets"><button class="chip" data-preset="fast">Fast</button><button class="chip on" data-preset="balanced">Balanced</button><button class="chip" data-preset="thorough">Thorough</button></div>
+      <div class="set"><div class="sl"><label for="fps">Frames checked per second</label><output data-for="fps"></output></div><p class="hint">Higher catches brief appearances but is slower.</p><input id="fps" type="range" min="0.1" max="5" step="0.1" value="1"></div>
+      <div class="set"><div class="sl"><label for="tiles">Small-face mode</label><input id="tiles" type="checkbox" checked></div><p class="hint">Zooms into parts of each frame to catch distant faces. About 5× slower.</p></div>
+      <div class="set"><div class="sl"><label for="detConf">Detection confidence</label><output data-for="detConf"></output></div><p class="hint">Lower keeps blurry or tiny faces, with more false alarms.</p><input id="detConf" type="range" min="0.2" max="0.9" step="0.05" value="0.4"></div>
+      <div class="set"><div class="sl"><label for="minFace">Minimum face width (px)</label><output data-for="minFace"></output></div><p class="hint">Faces narrower than this are ignored.</p><input id="minFace" type="range" min="10" max="120" step="2" value="24"></div>
+      <div class="set"><div class="sl"><label for="topk">Match strictness (top-k)</label><output data-for="topk"></output></div><p class="hint">Number of closest reference faces averaged into each score.</p><input id="topk" type="range" min="1" max="15" step="1" value="5"></div>
+      <div class="set"><div class="sl"><label for="saveT">Keep candidates scoring above</label><output data-for="saveT"></output></div><p class="hint">Scores are a guide. Review the top results by eye.</p><input id="saveT" type="range" min="0.1" max="0.7" step="0.01" value="0.28"></div>
+      <div class="set"><div class="sl"><label for="mergeS">Merge hits within (seconds)</label><output data-for="mergeS"></output></div><p class="hint">Groups nearby detections into one result.</p><input id="mergeS" type="range" min="1" max="30" step="1" value="4"></div>
+      <div class="set"><div class="sl"><label for="maxW">Largest frame size</label><select id="maxW"><option value="1280">1280 px (fast, low memory)</option><option value="1920" selected>1920 px</option><option value="2560">2560 px (slow)</option></select></div></div>
+    </div>
+  </div>
+  <div class="bar"><div class="est" id="est">Choose a video to see an estimate.</div><button class="btn" id="startScan" disabled>Start scan</button></div>
+</section>
+
+<section id="scan" class="panel card" hidden>
+  <h2>3 · Scan</h2>
+  <progress id="prog" max="100" value="0"></progress>
+  <div class="stats" id="scanInfo">Waiting to start.</div>
+  <div class="actions" style="justify-content:flex-start"><button class="btn2" id="pauseBtn">Pause</button><button class="btn2" id="stopBtn">Stop and show results</button></div>
+  <h3>Best candidates so far</h3>
+  <div class="faces" id="live"></div>
+</section>
+
+<section id="results" class="panel" hidden>
+  <div class="note"><b>Candidates to review by eye, not proof of identity.</b> Scores drop on small, blurry or compressed faces.</div>
+  <div class="grid2">
+    <div class="card"><h2>4 · Ranked candidates</h2><div class="stats" id="resStats"></div><div class="cards" id="resGrid"></div></div>
+    <div class="card">
+      <h2 id="selTitle">Select a candidate</h2>
+      <video id="rv" controls muted class="player"></video>
+      <label class="l" for="srcUrl">Source link (optional)</label>
+      <input type="text" id="srcUrl" placeholder="Paste the video's web address to get ?t= jump links">
+      <div class="actions" style="justify-content:flex-start"><button class="btn" id="csvBtn">Export CSV</button><button class="btn2" id="jsonBtn">Export JSON</button><button class="btn2" id="refineBtn">Re-scan around selection, denser</button></div>
+    </div>
+  </div>
+</section>
+</main>
+<canvas id="work" hidden></canvas>
+<video id="sv" muted playsinline preload="auto" hidden></video>
+<script type="module" src="src/ui/app.js"></script>
+</body>
+</html>
